@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Geometric Sound Art</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Pretendard', sans-serif;
+            background: radial-gradient(circle at center, #1a1a2e 0%, #0f0f1a 100%);
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow: hidden;
+        }
+
+        .container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            background: linear-gradient(to right, #00f260, #0575e6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 0 20px rgba(5, 117, 230, 0.3);
+        }
+
+        /* 메인 캔버스 (원형 패턴) */
+        #mainCanvas {
+            width: 100%;
+            height: 450px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 20px;
+            box-shadow: 0 0 30px rgba(0, 242, 96, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 10px;
+        }
+
+        /* 하단 파형 캔버스 */
+        #waveCanvas {
+            width: 100%;
+            height: 100px;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .controls {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            margin-top: 25px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 12px 25px;
+            font-size: 1rem;
+            font-weight: bold;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: white;
+        }
+
+        #startBtn {
+            background: linear-gradient(135deg, #00f260 0%, #0575e6 100%);
+            box-shadow: 0 4px 15px rgba(5, 117, 230, 0.4);
+        }
+        #previewBtn {
+            background: linear-gradient(135deg, #FF9D6C 0%, #BB4E75 100%);
+            box-shadow: 0 4px 15px rgba(187, 78, 117, 0.4);
+        }
+        #stopBtn {
+            background: #444;
+            color: #aaa;
+        }
+        
+        button:hover { transform: translateY(-2px); filter: brightness(1.2); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        
+        #stopBtn.active {
+            background: linear-gradient(135deg, #ff416c 0%, #ff4b2b 100%);
+            color: white;
+            box-shadow: 0 4px 15px rgba(255, 75, 43, 0.4);
+        }
+
+        .info-panel {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #aaa;
+            height: 20px;
+        }
+
+        /* 상태 표시등 */
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #555;
+            display: inline-block;
+        }
+        .status-dot.active { background: #00f260; box-shadow: 0 0 10px #00f260; }
+        .status-dot.preview { background: #FF9D6C; box-shadow: 0 0 10px #FF9D6C; }
+
+        /* 비트 감지 플래시 효과 */
+        .beat-flash {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, rgba(0, 242, 96, 0.2) 0%, transparent 70%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s;
+            z-index: 5;
+        }
+        .beat-flash.active {
+            opacity: 1;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="beat-flash" id="beatFlash"></div>
+
+    <div class="container">
+        <h1>🔊 Sonic Geometry</h1>
+        
+        <canvas id="mainCanvas"></canvas>
+        
+        <canvas id="waveCanvas"></canvas>
+
+        <div class="info-panel" id="statusText">
+            대기 중... 버튼을 눌러 시작하세요.
+        </div>
+
+        <div class="controls">
+            <button id="startBtn">🎤 마이크 시작</button>
+            <button id="previewBtn">🧪 미리보기</button>
+            <button id="stopBtn" disabled>⏹️ 멈춤</button>
+        </div>
+    </div>
+
+    <script>
+        // --- 설정 및 변수 ---
+        const mainCanvas = document.getElementById('mainCanvas');
+        const waveCanvas = document.getElementById('waveCanvas');
+        const mainCtx = mainCanvas.getContext('2d');
+        const waveCtx = waveCanvas.getContext('2d');
+        
+        const startBtn = document.getElementById('startBtn');
+        const previewBtn = document.getElementById('previewBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusText = document.getElementById('statusText');
+        const beatFlash = document.getElementById('beatFlash');
+
+        let audioContext, analyser, microphone, dataArray, bufferLength;
+        let animationId;
+        let mode = 'idle'; // 'idle', 'mic', 'preview'
+        let rotationAngle = 0; // 회전 애니메이션용
+        let prevVolume = 0; // 비트 감지용
+        let pulseScale = 1; // 펄스 효과용
+
+        // 캔버스 크기 조정
+        function resizeCanvases() {
+            mainCanvas.width = mainCanvas.offsetWidth;
+            mainCanvas.height = mainCanvas.offsetHeight;
+            waveCanvas.width = waveCanvas.offsetWidth;
+            waveCanvas.height = waveCanvas.offsetHeight;
+        }
+        window.addEventListener('resize', resizeCanvases);
+        resizeCanvases();
+
+        // --- 주파수 대역별 색상 구분 함수 ---
+        function getFrequencyColor(dominantFreq, value) {
+            let hue, colorName;
+            
+            if (dominantFreq < 300) {
+                hue = 240; // 저음 = 파랑
+                colorName = "저음";
+            } else if (dominantFreq < 1000) {
+                hue = 180; // 중저음 = 청록
+                colorName = "중저음";
+            } else if (dominantFreq < 3000) {
+                hue = 120; // 중고음 = 녹색
+                colorName = "중고음";
+            } else {
+                hue = 60; // 고음 = 노랑
+                colorName = "고음";
+            }
+            
+            const lightness = 50 + (value / 255) * 40;
+            return { hue, colorName, lightness };
+        }
+
+        // --- 시각화 함수들 ---
+
+        // 1. 예술적 동심원 그리기 (메인) - 개선 버전
+        function drawArtisticPattern(frequencyData, dominantFreq, volume) {
+            const centerX = mainCanvas.width / 2;
+            const centerY = mainCanvas.height / 2;
+            const maxRadius = Math.min(centerX, centerY) * 0.9;
+
+            // 잔상 효과를 위해 검은색을 옅게 덮어씌움 (완전 삭제 X)
+            mainCtx.fillStyle = 'rgba(15, 15, 26, 0.2)'; 
+            mainCtx.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+
+            // 소리가 작으면 그리지 않음 (단, 잔상은 남김)
+            if (volume < 5) return;
+
+            mainCtx.save();
+            mainCtx.translate(centerX, centerY);
+            
+            // 비트 감지시 펄스 효과 적용
+            mainCtx.scale(pulseScale, pulseScale);
+            
+            // 주파수에 따라 회전 속도 변화
+            rotationAngle += 0.005 + (dominantFreq / 10000); 
+            mainCtx.rotate(rotationAngle);
+
+            // ⭐ 음량별 동심원 개수 조절 (조용하면 적게, 크면 많게)
+            const circles = Math.floor(5 + (volume / 15));
+            
+            for (let i = 0; i < circles; i++) {
+                // 주파수 데이터를 기반으로 반지름 계산
+                // 저음부는 안쪽, 고음부는 바깥쪽 원에 영향
+                const index = Math.floor((i / circles) * (frequencyData.length / 2));
+                const value = frequencyData[index]; 
+                
+                // 반지름 동적 변화
+                const radius = (i * 20) + (value * 0.8) + (volume * 0.5);
+                
+                if (radius > 0) {
+                    mainCtx.beginPath();
+                    
+                    // ⭐ 주파수 대역별 색상 구분
+                    const colorInfo = getFrequencyColor(dominantFreq, value);
+                    const hue = colorInfo.hue + i * 10 + rotationAngle * 20; // 약간의 변화 추가
+                    const lightness = colorInfo.lightness;
+                    
+                    mainCtx.strokeStyle = `hsla(${hue}, 80%, ${lightness}%, 0.8)`;
+                    mainCtx.lineWidth = 2 + (value / 255) * 5; // 소리가 크면 선이 굵어짐
+                    
+                    // 단순 원이 아니라 약간 찌그러진 타원형으로 변화를 줌
+                    const distortX = 1 + Math.sin(Date.now() / 500 + i) * 0.1;
+                    const distortY = 1 + Math.cos(Date.now() / 500 + i) * 0.1;
+
+                    mainCtx.ellipse(0, 0, radius * distortX, radius * distortY, i * 0.5, 0, Math.PI * 2);
+                    mainCtx.stroke();
+                    
+                    // 하이라이트 (빛나는 효과)
+                    if (value > 200) {
+                        mainCtx.shadowBlur = 15;
+                        mainCtx.shadowColor = `hsla(${hue}, 80%, 80%, 1)`;
+                        mainCtx.stroke();
+                        mainCtx.shadowBlur = 0; // 리셋
+                    }
+                }
+            }
+            mainCtx.restore();
+            
+            // 펄스 효과 감쇠
+            if (pulseScale > 1) {
+                pulseScale -= 0.02;
+                if (pulseScale < 1) pulseScale = 1;
+            }
+        }
+
+        // 2. 파형 그리기 (하단) - 색상 개선
+        function drawWaveform(timeData, dominantFreq) {
+            waveCtx.fillStyle = 'rgb(20, 20, 30)'; // 배경 덮기 (잔상 없음)
+            waveCtx.fillRect(0, 0, waveCanvas.width, waveCanvas.height);
+
+            // ⭐ 주파수에 따라 파형 색상도 변경
+            const colorInfo = getFrequencyColor(dominantFreq, 255);
+            waveCtx.lineWidth = 2;
+            waveCtx.strokeStyle = `hsl(${colorInfo.hue}, 80%, 60%)`; 
+            waveCtx.beginPath();
+
+            const sliceWidth = waveCanvas.width * 1.0 / timeData.length;
+            let x = 0;
+
+            for (let i = 0; i < timeData.length; i++) {
+                const v = timeData[i] / 128.0; // 0~2 사이 값
+                const y = v * waveCanvas.height / 2;
+
+                if (i === 0) waveCtx.moveTo(x, y);
+                else waveCtx.lineTo(x, y);
+
+                x += sliceWidth;
+            }
+            waveCtx.lineTo(waveCanvas.width, waveCanvas.height / 2);
+            waveCtx.stroke();
+        }
+
+        // ⭐ 비트 감지 함수
+        function detectBeat(currentVolume) {
+            // 급격한 볼륨 증가 감지 (이전보다 1.5배 이상 커졌을 때)
+            if (currentVolume > prevVolume * 1.5 && currentVolume > 30) {
+                // 펄스 효과 트리거
+                pulseScale = 1.15;
+                
+                // 화면 플래시 효과
+                beatFlash.classList.add('active');
+                setTimeout(() => {
+                    beatFlash.classList.remove('active');
+                }, 100);
+            }
+            prevVolume = currentVolume;
+        }
+
+        // --- 메인 루프 ---
+        function renderFrame() {
+            animationId = requestAnimationFrame(renderFrame);
+
+            // 데이터 공간 준비
+            let freqData = new Uint8Array(256);
+            let timeData = new Uint8Array(256);
+            let dominantFreq = 0;
+            let averageVolume = 0;
+
+            if (mode === 'mic' && analyser) {
+                // 실제 마이크 데이터
+                analyser.getByteFrequencyData(freqData);
+                analyser.getByteTimeDomainData(timeData);
+
+                // 분석
+                let sum = 0;
+                let maxVal = 0;
+                let maxIdx = 0;
+                for(let i=0; i<freqData.length; i++){
+                    sum += freqData[i];
+                    if(freqData[i] > maxVal) { maxVal = freqData[i]; maxIdx = i; }
+                }
+                averageVolume = sum / freqData.length;
+                dominantFreq = maxIdx * audioContext.sampleRate / 2 / freqData.length;
+
+            } else if (mode === 'preview') {
+                // 가짜 데이터 생성 (시뮬레이션)
+                const time = Date.now() / 1000;
+                averageVolume = 30 + Math.sin(time * 3) * 20; // 볼륨이 오르락 내리락
+                dominantFreq = 200 + Math.sin(time) * 150;    // 주파수 변화
+                
+                // 랜덤하게 비트 시뮬레이션
+                if (Math.random() < 0.05) {
+                    averageVolume += 40; // 가끔 큰 소리
+                }
+                
+                // 가짜 주파수 배열 채우기
+                for(let i=0; i<freqData.length; i++) {
+                    // 특정 구간에 값 할당
+                    let val = Math.max(0, Math.sin(i * 0.1 + time) * 150 + (Math.random() * 50));
+                    freqData[i] = val * (averageVolume / 50);
+                }
+                // 가짜 파형 배열 채우기
+                for(let i=0; i<timeData.length; i++) {
+                    timeData[i] = 128 + Math.sin(i * 0.2 + time * 10) * averageVolume;
+                }
+            }
+
+            // ⭐ 비트 감지
+            detectBeat(averageVolume);
+
+            // 그리기 실행
+            drawArtisticPattern(freqData, dominantFreq, averageVolume);
+            drawWaveform(timeData, dominantFreq);
+            
+            // ⭐ 텍스트 업데이트 (음역대 정보 추가)
+            if (averageVolume > 5) {
+                const colorInfo = getFrequencyColor(dominantFreq, 255);
+                statusText.innerHTML = `주파수: ${dominantFreq.toFixed(0)}Hz (${colorInfo.colorName}) | 음량: ${averageVolume.toFixed(0)} | 원 개수: ${Math.floor(5 + (averageVolume / 15))}`;
+            } else {
+                statusText.innerText = mode === 'idle' ? "중지됨" : "소리를 기다리는 중...";
+            }
+        }
+
+        // --- 제어 함수 ---
+        
+        async function startMic() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                microphone = audioContext.createMediaStreamSource(stream);
+                microphone.connect(analyser);
+                analyser.fftSize = 512;
+
+                setMode('mic');
+                renderFrame();
+            } catch (err) {
+                alert("마이크 권한이 필요합니다.");
+            }
+        }
+
+        function startPreview() {
+            // 오디오 컨텍스트 없이 수학적으로만 시뮬레이션
+            setMode('preview');
+            renderFrame();
+        }
+
+        function stop() {
+            if (animationId) cancelAnimationFrame(animationId);
+            if (audioContext) audioContext.close();
+            
+            // 캔버스 초기화
+            mainCtx.clearRect(0,0, mainCanvas.width, mainCanvas.height);
+            waveCtx.clearRect(0,0, waveCanvas.width, waveCanvas.height);
+            
+            setMode('idle');
+            statusText.innerText = "중지됨";
+            prevVolume = 0;
+            pulseScale = 1;
+        }
+
+        function setMode(newMode) {
+            mode = newMode;
+            
+            // 버튼 상태 관리
+            startBtn.disabled = (mode !== 'idle');
+            previewBtn.disabled = (mode !== 'idle');
+            stopBtn.disabled = (mode === 'idle');
+            stopBtn.classList.toggle('active', mode !== 'idle');
+
+            if(mode === 'mic') statusText.innerText = "🎤 마이크 연결됨";
+            if(mode === 'preview') statusText.innerText = "🧪 시뮬레이션 모드 작동 중";
+        }
+
+        // 이벤트 리스너
+        startBtn.addEventListener('click', startMic);
+        previewBtn.addEventListener('click', startPreview);
+        stopBtn.addEventListener('click', stop);
+
+    </script>
+</body>
+</html>
